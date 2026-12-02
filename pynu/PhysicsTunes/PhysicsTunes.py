@@ -102,12 +102,13 @@ class Tune:
         pass
 
     def Get(self, tune, exp, x):
-        """ Get specific weights for a given `experiment` from tune evaluated
-        at `x`, given the name of the `tune`. """
-
         try:
             return self.__getattribute__(tune)(exp, x)
-        except BaseException:
-            print(tune + ' not found!!')
+        except AttributeError as e:
+            print(tune + ' not found!!', e)
             return 1
-        print("====================================")
+        except Exception as e:
+            import traceback
+            print(f'{tune} raised an exception:')
+            traceback.print_exc()
+            return 1

@@ -15,7 +15,6 @@ class Experiment:
 
         self.TotalMCexposure = dict_of_details['TotalMCexposure']
         self.FitExposure = dict_of_details['Exposure']
-        self.FewEntries = None
         self.NORM = self.FitExposure / self.TotalMCexposure
         self.MCFiles = dict_of_details['MCFiles']
         self.DataFiles = dict_of_details['DataFiles']
@@ -27,7 +26,6 @@ class Experiment:
 
         self.Reader()
 
-        self.FewEntries = []
         self.EReco = 0
         self.CosThetaReco = 0
         self.Sample = 0
@@ -147,6 +145,11 @@ class Experiment:
         else:
             E = self.EReco * self.scale_E + self.bias_E
 
+        if isinstance(array, (float, int)):
+            array = array * np.ones(self.NumberOfEvents)
+        if isinstance(self.BaseWeight, (float, int)):
+            self.BaseWeight = self.BaseWeight * np.ones(self.NumberOfEvents)
+
         v = np.array([])
         for i, hist in enumerate(self.Binner):
             v = np.hstack(
@@ -204,7 +207,6 @@ class Experiment:
 
     def SetExpectedBinned(self):
         self.ExpectedBinned = self.BinMC(self.ExpectedWeight)
-        self.RemoveFewEntries('Expected')
 
     def SetObservedBinned(self):
         if self.DataFit:
@@ -212,21 +214,8 @@ class Experiment:
         else:
             self.ObservedBinned = self.BinMC(self.NominalWeight)
 
-        self.FewEntries = self.ObservedBinned > 4
-        self.RemoveFewEntries('Observed')
-
     def GetObservedBinned(self):
         return self.ObservedBinned
 
     def GetExpectedBinned(self):
         return self.ExpectedBinned
-
-    def RemoveFewEntries(self, which):
-        if which == 'Observed':
-            self.ObservedBinned = self.ObservedBinned[self.FewEntries]
-        # elif which == 'Nominal':
-        # 	self.NominalBinned = self.NominalBinned[self.FewEntries]
-        elif which == 'Expected':
-            self.ExpectedBinned = self.ExpectedBinned[self.FewEntries]
-        else:
-            print('Warning: No valid item to remove entries with few bins, please select Observed, Nominal or Expected.')

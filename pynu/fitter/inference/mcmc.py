@@ -16,12 +16,9 @@ class MCMC:
         self.num_samples = num_samples
         self.dim = len(initial_values)
         self.initial_values = initial_values
-        self.initial_values = np.abs(np.random.randn(self.dim) + 1)
+        # self.initial_values = np.abs(np.random.randn(self.dim) + 1)
 
-        if sigma:
-            self.sigma = sigma
-        else:
-            self.sigma = np.ones((self.dim))
+        self.sigma = sigma
 
         self.neg_log_likelihood = neg_log_likelihood
 
@@ -64,6 +61,7 @@ class HMC(MCMC):
         num_steps=10,
         num_samples=100,
         lf_epsilon=5e-3,
+        bounds=False
     ):
         super(
             HMC,
@@ -80,39 +78,53 @@ class HMC(MCMC):
 
         self.grad_neg_log_likelihood = grad_neg_log_likelihood
 
+        if bounds:
+            self.bounds = True
+            self.upper_bounds = np.array([b for a, b in bounds])
+            self.lower_bounds = np.array([a for a, b in bounds])
+            print("Bounds:")
+            print(self.upper_bounds)
+
+        self.mass = sigma**2
+        print(f"Mass term: {self.mass}")
+
     def leapfrog_integration(self, current_q, current_p):
         # Perform one leapfrog integration step
         p_half = current_p - self.lf_epsilon * \
             self.grad_neg_log_likelihood(current_q) / 2.0
+        print("current_q in leapfrog")
+        print(current_q)
         q_new = current_q + self.lf_epsilon * p_half
         p_new = p_half - self.lf_epsilon * \
             self.grad_neg_log_likelihood(q_new) / 2.0
+        print("new_q in leapfrog")
+        print(q_new)
         return q_new, p_new
 
-    def kinetic_energy(self, q, p):
+    def kinetic_energy(self, p):
         # Kinetic energy: 0.5 * p^T * g * p, g Fisher information at point
         # Include mass term
-        pM = np.dot(p, self.grad_neg_log_likelihood(q))
-        return 0.5 * pM**2
-        # return 0.5 * np.dot(p, p)
+        return 0.5 * np.dot(p, self.mass * p)
 
     def hamiltonian(self, q, p):
         # Hamiltonian: potential energy + kinetic energy
-        return self.neg_log_likelihood(q) + self.kinetic_energy(q, p)
+        return self.neg_log_likelihood(q) + self.kinetic_energy(p)
 
     def hamiltonian_monte_carlo(self):
         all_samples = []
         acceptance = 0
+        current_q = self.initial_values
         for k in range(self.num_samples):
             print(f"Running sample {k} of {self.num_samples}")
             # Random initialization of position
             # current_q = self.initial_ranges * \
-            print(f"Initial values, {self.initial_values}")
-            current_q = np.abs(
-                0.5 *
-                np.random.randn(
-                    self.dim) +
-                self.initial_values)
+            print(f"Initial values, {current_q}")
+            # current_q = np.abs(
+            #     0.5 *
+            #     np.random.randn(
+            #         self.dim) +
+            #     self.initial_values)
+
             # Random initialization of momentum
             current_p = np.random.randn(self.dim)
 
@@ -121,18 +133,25 @@ class HMC(MCMC):
             initial_q = current_q
             print(f"initial state is {initial_q}")
 
-            for k in range(self.num_steps):  # leapfrog integrator
-                # if k % 10 == 0:
-                #     print(f"Step {k} of {self.num_steps} at the leapfrog integrator")
-                current_q, current_p = self.leapfrog_integration(
-                    current_q, current_p)
-                # print(f"current state is {current_q}")
+            proposed_q, proposed_p = current_q, current_p
+            for step in range(self.num_steps):  # leapfrog integrator
+                # if step % 10 == 0:
+                #     print(f"Step {step} of {self.num_steps} at the leapfrog integrator")
+                proposed_q, proposed_p = self.leapfrog_integration(
+                    proposed_q, proposed_p)
+                # print(f"current state is {proposed_q}")
+                
+                if self.bounds:
+                    proposed_q[proposed_q<self.lower_bounds] = self.lower_bounds[proposed_q<self.lower_bounds]
+                    proposed_q[proposed_q<self.upper_bounds] = self.upper_bounds[proposed_q<self.upper_bounds]
 
             proposed_energy = self.hamiltonian(
-                current_q, current_p)
-            print(f"proposed state is {current_q}")
+                proposed_q, proposed_p)
+            print(f"proposed state is {proposed_q}")
 
-            if 1 < min(1, np.exp(0.5 * (initial_energy - proposed_energy))):
+            accept_prob = min(1, np.exp(0.5 * (initial_energy - proposed_energy)))
+            if np.random.rand() < accept_prob:
+                current_q = proposed_q
                 all_samples.append([current_q])
                 print(f"Proposal accepted, saving current state: {current_q}")
                 acceptance += 1

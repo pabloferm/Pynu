@@ -35,6 +35,8 @@ class AtmosphericOscillations(Oscillator):
         self.InitialFlux = experiment.SetInitialFlux_Array()
         self.Osc.set_initial_flux(self.InitialFlux)
 
+        print(dir(self.Osc))
+
     def GetOscillations(self): # oscillations
         w = self.Osc.compute_oscillations(self.NuPDG, self.ETrue, self.CosZTrue)
         return np.asarray(w)

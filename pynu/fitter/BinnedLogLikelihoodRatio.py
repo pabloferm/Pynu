@@ -46,7 +46,10 @@ class BinnedLogLikelihoodRatio:
         X2: float = 0
         for O, E in zip(self.observation.values(),
                         expectation.values()):
-            X2 += 2 * np.sum(E - O + O * np.log(O / E))
+            if np.any(O) == 0:
+                X2 += 2 * np.sum(E[O==0])
+            else:
+                X2 += 2 * np.sum(E[O!=0] - O[O!=0] + O[O!=0] * np.log(O[O!=0] / E[O!=0]))
         return X2
 
     def stats_and_systematics(
@@ -101,13 +104,18 @@ class BinnedLogLikelihoodRatio:
         nabla_X2 = np.zeros(len(self.nominal_nuisance))
         for i, (dE, mu, sig, dist, nuis) in enumerate(zip(diff_expectation.values(
         ), self.nominal_nuisance, self.sigma_nuisance, self.dist_nuisance, nuisance)):
-            if dist == 'normal':
-                nabla_X2[i] += diff_log_gaussian_ratio(nuis, mu, sig)
-            elif dist == 'beta':
-                nabla_X2[i] += diff_log_beta_ratio(nuis, mu, sig)
+            
+            if mu is None or sig is None:
+                # Assume flat prior
+                pass
             else:
-                sys.exit(
-                    f'Not an implemented distribution for nuisance {list(diff_expectation.keys())[i]}.')
+                if dist == 'normal':
+                    nabla_X2[i] += diff_log_gaussian_ratio(nuis, mu, sig)
+                elif dist == 'beta':
+                    nabla_X2[i] += diff_log_beta_ratio(nuis, mu, sig)
+                else:
+                    sys.exit(
+                        f'Not an implemented distribution for nuisance {list(diff_expectation.keys())[i]}.')
 
             for O, E, dEdx in zip(self.observation.values(),
                                   expectation.values(), dE.values()):
@@ -131,10 +139,15 @@ class BinnedLogLikelihoodRatio:
         for mu, sig, dist, nuis in zip(
                 self.nominal_nuisance, self.sigma_nuisance, self.dist_nuisance,
                 nuisance):
-            if 'normal' in dist:
-                X2 += log_gaussian_ratio(nuis, mu, sig)
-            elif dist == 'beta':
-                X2 += log_beta_ratio(nuis, mu, sig)
+
+            if mu is None or sig is None:
+                # Assume flat prior
+                pass
+            else:
+                if 'normal' in dist or dist is None:
+                    X2 += log_gaussian_ratio(nuis, mu, sig)
+                elif 'beta' in dist:
+                    X2 += log_beta_ratio(nuis, mu, sig)
         return X2
 
     def analytic_priors_bounds(self,

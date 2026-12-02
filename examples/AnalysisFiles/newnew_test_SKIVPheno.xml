@@ -14,11 +14,11 @@
 	<Method name="Binned inference">
 		<sampler name="HMC"> </sampler>
 		<status> 1 </status>
-		<verbosity> 1 </verbosity>
-		<num_samples> 1e-4 </num_samples>
-		<burn_in> 1e-6 </burn_in>
+		<verbosity> 0 </verbosity>
+		<num_samples> 1 </num_samples>
+		<burn_in> 1 </burn_in>
 		<leapfrog_epsilon> 1e-6 </leapfrog_epsilon>
-		<leapfrog_steps> 1e3 </leapfrog_steps>
+		<leapfrog_steps> 2 </leapfrog_steps>
 	</Method>
 
 
@@ -49,7 +49,7 @@
 			<points> 1 </points> <!-- P: mandatory, M: no -->
 			<min> 0.9 </min> <!-- P: mandatory, M: optional -->
 			<max> 1.1 </max> <!-- P: mandatory, M: optional -->
-			<true> 1.0 </true> <!-- Mandatory for sensitvity --> 
+			<true> .0 </true> <!-- Mandatory for sensitvity --> 
 			<nominal> 0.02 </nominal> <!-- optional -->
 			<sigma> 0.02 </sigma> <!-- optional -->
 			<distribution> normal </distribution> <!-- optional linked to sigma and nominal -->

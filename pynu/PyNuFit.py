@@ -14,16 +14,24 @@ from .fitter.inference import variational
 # from fitter.inference.mcmc_cython import run_metropolis_hastings
 
 
-class PyNuFit:
+def PyNuFit(analysis_file, path=None, verbosity=False):
+    Analysis = ar.ParseXML(analysis_file, check=verbosity)
+    if Analysis.profiling:
+        return _profiling(Analysis, path, verbosity)
+    else:
+        return _marginalizing(Analysis, path, verbosity)
+
+
+class _BaseFit:
     ''' Top class containing everything '''
 
-    def __init__(self, analysis_file, path=None, verbosity=False):
+    def __init__(self, analysis, path, verbosity):
 
         self.verbosity = verbosity
         self.path = path
 
         ''' Set up basic analysis variables and structure to build full analysis '''
-        self.Analysis = ar.ParseXML(analysis_file, check=self.verbosity)
+        self.Analysis = analysis
         self.Analysis.get_analysis()
 
         ''' Define dictionary for PhysicsTunes '''
@@ -32,44 +40,6 @@ class PyNuFit:
         ''' Start the analysis '''
         self.SetUpExperiments()
         self.SetUpPhysicsTunes()
-
-        ''' Compute Observation '''
-        self.ComputeBinnedObservation()
-
-    def ComputeBinnedObservation(self):
-        self.ApplyFixedWeights()
-        self.ApplyNominalWeights()
-        self.ApplyTrueWeights()
-        self.ApplyOscillations('Nominal')
-        self.SetBinnedObservedEvents()
-
-    def ComputeBinnedExpectation(
-            self,
-            point,
-            nuisance_vector=None,
-            physics=False):
-        if physics:
-            self.StartPhysics()
-            self.ApplyPhysicsWeights(point)
-            if not self.Analysis.Nuisance[self.Analysis.SCENARIO] and self.Analysis.Physics[self.Analysis.SCENARIO]:
-                self.ApplyOscillations('Physics')
-
-        self.StartNuisance()
-        if nuisance_vector is None:
-            self.ApplyNuisanceWeights(self.Analysis.NuisNominalList)
-        else:
-            self.ApplyNuisanceWeights(nuisance_vector)
-        if self.Analysis.Nuisance[self.Analysis.SCENARIO]:
-            self.ApplyOscillations('Nuisance')
-
-        self.SetExpectedWeights()
-        self.SetBinnedExpectedEvents()
-
-    def ComputeBinnedDiffExpectation(self, nuisance_vector=None):
-        if nuisance_vector is None:
-            nuisance_vector = self.Analysis.NuisNominalList
-        dW_W = self.GetDiffLogWeights(nuisance_vector)
-        self.DiffExpectation = self.SetBinnedDiffExpectedEvents(dW_W)
 
     def SetUpExperiments(self):
         ''' Loop over experiments specified in analysis file and store each of them
@@ -98,10 +68,6 @@ class PyNuFit:
         for exp in self.Experiments.values():
             exp.StartPhysicsWeights()
 
-    def StartNuisance(self):
-        for exp in self.Experiments.values():
-            exp.StartNuisanceWeights()
-
     def SetBinnedObservedEvents(self):
         self.Observation = {}
         for name, exp in self.Experiments.items():
@@ -121,41 +87,40 @@ class PyNuFit:
     def SetBinnedDiffExpectedEvents(self, dW_W):
         dEdx = {}
         for nuis, experiments in dW_W.items():
+            dEdx.setdefault(nuis, {})
             for exp, weights in experiments.items():
-                # Make it easier !!!
-                dEdx[nuis] = {
-                    exp: self.Experiments[exp].BinMC(
-                        weights *
-                        self.Experiments[exp].ExpectedWeight)[
-                        self.Experiments[exp].FewEntries]}
+                dEdx[nuis][exp] = self.Experiments[exp].BinMC(
+                        weights * self.Experiments[exp].ExpectedWeight)
         return dEdx
 
-    def ApplyFixedWeights(self):  # Nuisance parameters
+    def ApplyFixedWeights(self):
         if self.verbosity:
             print('Applying Fixed Weights')
         self.ApplyWeights('Fixed')
-
-    def ApplyNominalWeights(self):  # Nuisance parameters
-        if self.verbosity:
-            print('Applying Nominal Nuisance Weights')
-        self.ApplyWeights('Nominal')
 
     def ApplyTrueWeights(self):  # Physics parameters
         if self.verbosity:
             print('Applying Physics True Weights')
         self.ApplyWeights('True')
+    # ---------------------------
 
-    def ApplyPhysicsWeights(self, point):  # Physics parameters
-        if self.verbosity:
-            print('Applying Physics Point Weights')
-        self.ApplyWeights(
-            'Physics',
-            vector=self.Analysis.FullPhysicsGrid[point])
+    def _set_likelihood(self, profiling = False):
+        if "binned" in self.Analysis.method["name"].lower():
+            if profiling:
+                self.LLH = ft.BinnedLogLikelihoodRatio(
+                    self.Observation,
+                    self.Analysis.NuisNominalList,
+                    self.Analysis.NuisSigmaList,
+                    self.Analysis.NuisDistributionList)
+            else:
+                self.LLH = ft.BinnedLogLikelihoodRatio(
+                    self.Observation,
+                    self.Analysis.PhysNominalList,
+                    self.Analysis.PhysSigmaList,
+                    self.Analysis.PhysDistributionList)
+        else:
+            sys.exit('Mode not yet implemented')
 
-    def ApplyNuisanceWeights(self, vector):  # Physics parameters
-        if self.verbosity:
-            print('Applying Nuisance Weights')
-        self.ApplyWeights('Nuisance', vector=vector)
 
     # Tag can be either 'Nominal' or 'Variable'
     def ApplyOscillations(self, tag=None):
@@ -225,18 +190,25 @@ class PyNuFit:
                             elif tag == 'Nuisance':
                                 exp.UpdateNuisanceWeights(w)
 
-    def GetDiffLogWeights(self, vector):
-        ''' Computes the derivative with respect the nuisance parameter nuis '''
-        ''' Returns a dict of nuis : experiment : partial of weight with respect to nuis over weight '''
+    def _difflogweights(self, vector, physics = False):
+        ''' Computes the derivative with respect the nuisance or physics parameter '''
+        ''' Returns a dict of nuis : experiment : partial of weight with respect to parameter over weight '''
         dWoverW = {}
+        if physics:
+            _par_dict = self.Analysis.Physics
+            _par_list = self.Analysis.PhysicsList
+        else:
+            _par_dict = self.Analysis.Nuisance
+            _par_list = self.Analysis.NuisanceList
 
-        for source, nuisance_list in self.Analysis.Nuisance.items():
+        for source, nuisance_list in _par_dict.items():
             for name, exp in self.Experiments.items():
                 if source in exp.Definition.keys():
                     tune_block = exp.Definition[source]
-                    for tune in self.Analysis.Nuisance[source]:
-                        dWoverW[tune] = {name: 0}
-                        idx = self.Analysis.NuisanceList.index(tune)
+                    for tune in _par_dict[source]:
+                        dWoverW.setdefault(tune, {})
+                        # dWoverW[tune] = {name: 0}
+                        idx = _par_list.index(tune)
                         if tune_block == 'Flux':
                             dWoverW[tune][name] = self.PhysicsTunes[name].GetFlux(
                                 'diff_' + tune, vector[idx]) / self.PhysicsTunes[name].GetFlux(tune, vector[idx])
@@ -247,19 +219,144 @@ class PyNuFit:
                             dWoverW[tune][name] = self.PhysicsTunes[name].GetDetector(
                                 'diff_' + tune, vector[idx]) / self.PhysicsTunes[name].GetDetector(tune, vector[idx])
                         elif tune_block == 'Osc':
-                            dWoverW[tune][name] = self.PhysicsTunes[name].GetOscillation(
-                                'diff_' + tune, vector[idx]) / self.PhysicsTunes[name].OscillationTunes.GetOscillations()
+                            dw = self.PhysicsTunes[name].GetOscillation('diff_' + tune, vector[idx])
+                            w = self.PhysicsTunes[name].OscillationTunes.GetOscillations()
+                            dw[dw!=0] = dw[dw!=0]/w[dw!=0]
+                            dWoverW[tune][name] = dw
+                            # dWoverW[tune][name] = self.PhysicsTunes[name].GetOscillation(
+                            #     'diff_' + tune, vector[idx]) / self.PhysicsTunes[name].OscillationTunes.GetOscillations()
         return dWoverW
 
-    def set_likelihood(self, mode):
-        if mode == 'BinnedLogLikelihoodRatio':
-            self.LLH = ft.BinnedLogLikelihoodRatio(
-                self.Observation,
-                self.Analysis.NuisNominalList,
-                self.Analysis.NuisSigmaList,
-                self.Analysis.NuisDistributionList)
+    def SetOutFile(self, fname):
+        self.outfile = fname
+
+    def CreateOutFile(self, fname):
+        self.outfile = fname
+        with h5py.File(fname, 'w') as hf:
+            grp = hf.create_group('Fixed Parameters')
+            for key in self.Analysis.Fixed.keys():
+                this = grp.create_group(key)
+                for par, val in self.Analysis.FixedValue[key].items():
+                    this.create_dataset(par, data=[val], compression='gzip')
+
+            if self.Analysis.wSyst:
+                grp = hf.create_group('Nuisance Parameters')
+                for key in self.Analysis.Nuisance.keys():
+                    this = grp.create_group(key)
+                    for par in self.Analysis.Nuisance[key]:
+                        this.create_dataset(
+                            par,
+                            data=[0.0] *
+                            self.Analysis.NumberOfPhysPoints,
+                            compression='gzip')
+            grp = hf.create_group('Physics Parameters')
+
+            physics_lists = list(zip(*self.Analysis.FullPhysicsGrid))
+            for key in self.Analysis.Physics.keys():
+                this = grp.create_group(key)
+                for par in self.Analysis.Physics[key]:
+                    idx = self.Analysis.PhysicsList.index(par)
+                    this.create_dataset(
+                        par, data=physics_lists[idx],
+                        compression='gzip')
+
+            grp = hf.create_group('Analysis')
+            grp.create_dataset(
+                'Chi2 Stats. Only',
+                data=[0.0] *
+                self.Analysis.NumberOfPhysPoints,
+                compression='gzip')
+            if self.Analysis.wSyst:
+                grp.create_dataset(
+                    'Chi2 Systs.',
+                    data=[0.0] *
+                    self.Analysis.NumberOfPhysPoints,
+                    compression='gzip')
+
+    def WriteToOutFile(self, block, item, value):
+        with h5py.File(self.outfile, 'r+') as hf:
+            try:
+                for par, val in zip(item, value):
+                    source = self.Analysis.get_tune(par)
+                    hf[block + '/' + source + '/' + par][self.point] = val
+            except BaseException:
+                hf[block + '/' + item][self.point] = value
+
+
+# =============================================
+
+class _profiling(_BaseFit):
+    def __init__(self, analysis, path, verbosity):
+        super().__init__(analysis, path, verbosity)
+
+        self.tunes_dict = self.Analysis.Nuisance.items()
+
+        ''' Compute Binned Observation '''
+        self.ComputeBinnedObservation()
+
+    def ComputeBinnedObservation(self):
+        # TBD: This is done even if dealing with a data fit (no need)
+        # TBD: Maybe not the place to bin the data? Think
+        self.ApplyFixedWeights()
+        self.ApplyNominalWeights()
+        self.ApplyTrueWeights()
+        self.ApplyOscillations('Nominal')
+        self.SetBinnedObservedEvents()
+
+    def ComputeBinnedExpectation(
+            self,
+            point,
+            nuisance_vector=None,
+            physics=False):
+        if physics:
+            self.StartPhysics()
+            self.ApplyPhysicsWeights(point)
+            if not self.Analysis.Nuisance[self.Analysis.SCENARIO] and self.Analysis.Physics[self.Analysis.SCENARIO]:
+                self.ApplyOscillations('Physics')
+
+        self.StartNuisance()
+        if nuisance_vector is None:
+            self.ApplyNuisanceWeights(self.Analysis.NuisNominalList)
         else:
-            sys.exit('Mode not yet implemented')
+            self.ApplyNuisanceWeights(nuisance_vector)
+        if self.Analysis.Nuisance[self.Analysis.SCENARIO]:
+            self.ApplyOscillations('Nuisance')
+
+        self.SetExpectedWeights()
+        self.SetBinnedExpectedEvents()
+
+    def ComputeBinnedDiffExpectation(self, nuisance_vector=None):
+        if nuisance_vector is None:
+            nuisance_vector = self.Analysis.NuisNominalList
+        dW_W = self.GetDiffLogWeights(nuisance_vector)
+        self.DiffExpectation = self.SetBinnedDiffExpectedEvents(dW_W)
+
+    def GetDiffLogWeights(self, vector):
+        return self._difflogweights(vector)
+
+    def StartNuisance(self):
+        for exp in self.Experiments.values():
+            exp.StartNuisanceWeights()
+
+    def ApplyNominalWeights(self):  # Nuisance parameters
+        if self.verbosity:
+            print('Applying Nominal Nuisance Weights')
+        self.ApplyWeights('Nominal')
+
+    def ApplyPhysicsWeights(self, point):  # Physics parameters
+        if self.verbosity:
+            print('Applying Physics Point Weights')
+        self.ApplyWeights(
+            'Physics',
+            vector=self.Analysis.FullPhysicsGrid[point])
+
+    def ApplyNuisanceWeights(self, vector):  # Physics parameters
+        if self.verbosity:
+            print('Applying Nuisance Weights')
+        self.ApplyWeights('Nuisance', vector=vector)
+    
+    def set_likelihood(self):
+        self._set_likelihood(profiling = True)
 
     # 'SLSQP' 'GD' 'ADAM' 'MINUIT'
     def FitModel(
@@ -343,58 +440,16 @@ class PyNuFit:
                     # print(x2)
                     # print('Chi2 gradient')
                     # print(dx2)
-            elif method == "HMC":
-                sampler = mcmc.HMC(
-                    self.model_tester,
-                    self.model_tester_gradient,
-                    AnalyticPrior,
-                    num_samples=20, num_steps=10, lf_epsilon=1e-2)
-                all_samples = sampler.hamiltonian_monte_carlo()
-                print(all_samples)
             else:
                 res = minimize(
                     self.model_tester_and_gradient,
                     AnalyticPrior,
-                    method="L-BFGS-B",
+                    method=method,
                     jac=True,
                     bounds=AnalyticBounds,
                     tol=eps,
                     options={
                         'disp': self.verbosity})
-
-            """Hamiltonian MCMC"""
-            # sampler = mcmc.HMC(
-            #     self.model_tester,
-            #     self.model_tester_gradient,
-            #     AnalyticPrior,
-            #     num_samples=20, num_steps=10, lf_epsilon=1e-2)
-            # all_samples = sampler.hamiltonian_monte_carlo()
-            # print(all_samples)
-
-            # sampler = mcmc.MCMC(
-            #     self.model_tester, AnalyticPrior)
-            # all_samples = sampler.metropolis_hastings()
-
-            """ Cython version of MCMC Metropolis-Hastings"""
-            # initial_values = np.abs(np.random.randn(len(AnalyticPrior)) + 1, dtype=np.float64)
-            # sigma = np.zeros(len(AnalyticPrior), dtype=np.float64) + 0.5
-            # num_samples = 500
-            # all_samples = np.asarray(run_metropolis_hastings(num_samples, self.model_tester, initial_values, sigma))
-
-            """SVGD"""
-            # x0 = np.random.uniform(0.5, 1.5, (50, len(AnalyticPrior)))
-            # all_samples = variational.SVGD().update(
-            #     x0, self.model_tester_gradient, n_iter=50)
-
-            # import pandas as pd
-            # df = pd.DataFrame(all_samples, columns=self.Analysis.NuisanceList)
-            # import seaborn as sns
-            # import matplotlib.pyplot as plt
-            # g = sns.PairGrid(df, corner=True, aspect=1.5)
-            # g.map_diag(sns.histplot, bins=20)
-            # g.map_offdiag(sns.kdeplot, levels=[0.68, 0.95, 0.997])
-            # # g.map_offdiag(sns.scatterplot)
-            # plt.show()
 
             self.WriteToOutFile(
                 'Nuisance Parameters',
@@ -453,57 +508,146 @@ class PyNuFit:
 
         return D_Chi2
 
-    def SetOutFile(self, fname):
-        self.outfile = fname
+# ====================================
 
-    def CreateOutFile(self, fname):
-        self.outfile = fname
-        with h5py.File(fname, 'w') as hf:
-            grp = hf.create_group('Fixed Parameters')
-            for key in self.Analysis.Fixed.keys():
-                this = grp.create_group(key)
-                for par, val in self.Analysis.FixedValue[key].items():
-                    this.create_dataset(par, data=[val], compression='gzip')
+class _marginalizing(_BaseFit):
+    def __init__(self, analysis, path, verbosity):
+        super().__init__(analysis, path, verbosity)
 
-            if self.Analysis.wSyst:
-                grp = hf.create_group('Nuisance Parameters')
-                for key in self.Analysis.Nuisance.keys():
-                    this = grp.create_group(key)
-                    for par in self.Analysis.Nuisance[key]:
-                        this.create_dataset(
-                            par,
-                            data=[0.0] *
-                            self.Analysis.NumberOfPhysPoints,
-                            compression='gzip')
-            grp = hf.create_group('Physics Parameters')
+        ''' Compute Binned Observation '''
+        self.ComputeBinnedObservation()
 
-            physics_lists = list(zip(*self.Analysis.FullPhysicsGrid))
-            for key in self.Analysis.Physics.keys():
-                this = grp.create_group(key)
-                for par in self.Analysis.Physics[key]:
-                    idx = self.Analysis.PhysicsList.index(par)
-                    this.create_dataset(
-                        par, data=physics_lists[idx],
-                        compression='gzip')
+    def ComputeBinnedObservation(self):
+        # TBD: This is done even if dealing with a data fit (no need)
+        # TBD: Maybe not the place to bin the data? Think
+        if not self.Analysis.is_data_fit:
+            self.ApplyFixedWeights()
+            self.ApplyTrueWeights()
+            self.ApplyOscillations('Physics')
+        self.SetBinnedObservedEvents()
 
-            grp = hf.create_group('Analysis')
-            grp.create_dataset(
-                'Chi2 Stats. Only',
-                data=[0.0] *
-                self.Analysis.NumberOfPhysPoints,
-                compression='gzip')
-            if self.Analysis.wSyst:
-                grp.create_dataset(
-                    'Chi2 Systs.',
-                    data=[0.0] *
-                    self.Analysis.NumberOfPhysPoints,
-                    compression='gzip')
+    def ComputeBinnedExpectation(
+            self,
+            var_vector=None):
 
-    def WriteToOutFile(self, block, item, value):
-        with h5py.File(self.outfile, 'r+') as hf:
-            try:
-                for par, val in zip(item, value):
-                    source = self.Analysis.get_tune(par)
-                    hf[block + '/' + source + '/' + par][self.point] = val
-            except BaseException:
-                hf[block + '/' + item][self.point] = value
+        self.StartPhysics()
+        if var_vector is None:
+            # Maybe something else more clever
+            self.ApplyPhysicsWeights(self.Analysis.PhysNominalList)
+        else:
+            self.ApplyPhysicsWeights(var_vector)
+    
+        self.ApplyOscillations('Physics')
+
+        self.SetExpectedWeights()
+        self.SetBinnedExpectedEvents()
+    
+    def ApplyPhysicsWeights(self, vector):  # Physics parameters
+        if self.verbosity:
+            print('Applying Physics Weights')
+            print(vector)
+        self.ApplyWeights('Physics', vector=vector)
+
+    def ComputeBinnedDiffExpectation(self, var_vector=None):
+        if var_vector is None:
+            var_vector = self.Analysis.PhysTrueList
+        dW_W = self.GetDiffLogWeights(var_vector)
+        self.DiffExpectation = self.SetBinnedDiffExpectedEvents(dW_W)
+
+    def GetDiffLogWeights(self, vector):
+        return self._difflogweights(vector, physics = True)
+
+
+    def set_likelihood(self):
+        self._set_likelihood()
+
+    # 'SLSQP' 'GD' 'ADAM' 'MINUIT'
+    def FitModel(self):
+
+        ''' Binned log-Likelihood fit assuming data is Poisson-distributed '''
+        self.set_likelihood()
+
+        '''Get Jacobian of expected events w.r.t. nuisance parameters'''
+        self.ComputeBinnedDiffExpectation()
+        '''Combined chi^2 sampling'''
+        if self.Analysis.method["sampler"] == "HMC":
+            sampler = mcmc.HMC(
+                self.model_tester,
+                self.model_tester_gradient,
+                self.Analysis.PhysTrueList, # to be replaced by a random starting point
+                sigma = 0.1*np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.517, 0.0025]), 
+                num_samples=self.Analysis.method["params"]["num_samples"], # make HMC trajectory for one sample, so remove eventually
+                num_steps=self.Analysis.method["params"]["leapfrog_steps"], 
+                lf_epsilon=self.Analysis.method["params"]["leapfrog_epsilon"],
+                bounds=[[0.9, 1.1], [0.7, 1.3], [0.85, 1.15], [0.94, 1.06], [0.75, 1.25], [0.85, 1.15], [0.45, 0.65], [0.002, 0.003]])
+            all_samples = sampler.hamiltonian_monte_carlo()
+        
+        else:
+            sys.exit("No valid method for inference.")
+
+        print("Printing all points of the produced trajectory:")
+        print(all_samples)
+
+
+    def model_tester(self, nuisance_vector):
+        ''' Compute expected and its derivatives '''
+        self.ComputeBinnedExpectation(
+            var_vector=nuisance_vector)  # Nominal expectation
+        self.ComputeBinnedDiffExpectation(var_vector=nuisance_vector)
+
+        ''' Get -2 ln(H/H0) ~ χ2 '''
+        Chi2 = self.LLH.stats_and_systematics(
+            self.Expectation,
+            nuisance_vector)
+
+        return Chi2
+
+    def model_tester_gradient(self, nuisance_vector):
+        ''' Compute expected and its derivatives '''
+        self.ComputeBinnedExpectation(
+            var_vector=nuisance_vector)  # Nominal expectation
+        self.ComputeBinnedDiffExpectation(var_vector=nuisance_vector)
+
+        ''' The gradient of the above '''
+        D_Chi2 = self.LLH.gradient(
+            self.Expectation,
+            self.DiffExpectation,
+            nuisance_vector)
+
+        return D_Chi2
+
+
+
+"""Hamiltonian MCMC"""
+# sampler = mcmc.HMC(
+#     self.model_tester,
+#     self.model_tester_gradient,
+#     AnalyticPrior,
+#     num_samples=20, num_steps=10, lf_epsilon=1e-2)
+# all_samples = sampler.hamiltonian_monte_carlo()
+# print(all_samples)
+
+# sampler = mcmc.MCMC(
+#     self.model_tester, AnalyticPrior)
+# all_samples = sampler.metropolis_hastings()
+
+""" Cython version of MCMC Metropolis-Hastings"""
+# initial_values = np.abs(np.random.randn(len(AnalyticPrior)) + 1, dtype=np.float64)
+# sigma = np.zeros(len(AnalyticPrior), dtype=np.float64) + 0.5
+# num_samples = 500
+# all_samples = np.asarray(run_metropolis_hastings(num_samples, self.model_tester, initial_values, sigma))
+
+"""SVGD"""
+# x0 = np.random.uniform(0.5, 1.5, (50, len(AnalyticPrior)))
+# all_samples = variational.SVGD().update(
+#     x0, self.model_tester_gradient, n_iter=50)
+
+# import pandas as pd
+# df = pd.DataFrame(all_samples, columns=self.Analysis.NuisanceList)
+# import seaborn as sns
+# import matplotlib.pyplot as plt
+# g = sns.PairGrid(df, corner=True, aspect=1.5)
+# g.map_diag(sns.histplot, bins=20)
+# g.map_offdiag(sns.kdeplot, levels=[0.68, 0.95, 0.997])
+# # g.map_offdiag(sns.scatterplot)
+# plt.show()

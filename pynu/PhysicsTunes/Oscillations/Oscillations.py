@@ -56,14 +56,18 @@ class Oscillator(Tune):
                 s_theta = 'Sin2Theta' + str(j + 1) + str(i + 1)
                 if s_theta in self.Parameters:
                     theta = self.Parameters[s_theta]
+                    if theta > 1:
+                        theta = 1
+                    elif theta < 0:
+                        theta = 0
                     param = "theta_"+str(j+1)+str(i+1)
                     self.Osc.update_parameter(param, asin(sqrt(theta)))
             s_dm = 'Dm2' + str(i + 1) + '1'
-        if s_dm in self.Parameters:
-            dm = self.Parameters[s_dm]
-            if 'inverted' in self.Parameters['Ordering'] and s_dm == 'Dm231':
-                dm = self.Parameters['Dm221'] - self.Parameters['Dm231']
-            self.Osc.update_parameter(s_dm.lower(), dm)
+            if s_dm in self.Parameters:
+                dm = self.Parameters[s_dm]
+                if 'inverted' in self.Parameters['Ordering'] and s_dm == 'Dm231':
+                    dm = self.Parameters['Dm221'] - self.Parameters['Dm231']
+                self.Osc.update_parameter(s_dm.lower(), dm)
 
         if 'dCP' in self.Parameters:
             self.Osc.update_parameter('dcp', self.Parameters['dCP'])
@@ -96,47 +100,76 @@ class Oscillator(Tune):
     #     neuflavor = 0.5 * np.abs(experiment.nuPDG) - 6
     #     return neuflavor.astype(np.uint32).tolist()
 
-    # def diff_Sin2Theta13(self, experiment, x):  # Numerical derivation
+    # def diff_Sin2Theta13(self, experiment, x): 
     #     return self.Osc.compute_oscillations_derivatives_vector("theta_23", nunubar, E, cosz, self.Ini)
 
     def Sin2Theta12(self, experiment, x):
+        if x < 0:
+            x = 1 - 1e-12
+        elif x > 1:
+            x = 1 - 1e-12
         self.Osc.update_parameter("theta_12", asin(sqrt(x)))
-        self.Parameters['Sin2Theta12'] = x
         return self.GetOscillations()
 
-    def diff_Sin2Theta12(self, experiment, x):  # Numerical derivation
+    def diff_Sin2Theta12(self, experiment, x): 
+        if x < 0:
+            x = 1 - 1e-12
+        elif x > 1:
+            x = 1 - 1e-12
         self.Osc.update_parameter("theta_12", asin(sqrt(x)))
-        self.Parameters['Sin2Theta12'] = x
-        return self.diff_GetOscillations("theta_12")
+        dtheta_dx = 1.0 / (2.0 * sqrt(x * (1 - x)))
+        return self.diff_GetOscillations("th12") * dtheta_dx
 
     def Sin2Theta13(self, experiment, x):
+        if x < 0:
+            x = 1 - 1e-12
+        elif x > 1:
+            x = 1 - 1e-12
         self.Osc.update_parameter("theta_13", asin(sqrt(x)))
-        self.Parameters['Sin2Theta13'] = x
         return self.GetOscillations()
 
-    def diff_Sin2Theta13(self, experiment, x):  # Numerical derivation
+    def diff_Sin2Theta13(self, experiment, x): 
+        if x < 0:
+            x = 1 - 1e-12
+        elif x > 1:
+            x = 1 - 1e-12
         self.Osc.update_parameter("theta_13", asin(sqrt(x)))
-        self.Parameters['Sin2Theta13'] = x
-        return self.diff_GetOscillations("theta_13")
+        dtheta_dx = 1.0 / (2.0 * sqrt(x * (1 - x)))
+        return self.diff_GetOscillations("th13") * dtheta_dx
+
 
     def Sin2Theta23(self, experiment, x):
+        if x < 0:
+            x = 1 - 1e-12
+        elif x > 1:
+            x = 1 - 1e-12
         self.Osc.update_parameter("theta_23", asin(sqrt(x)))
-        self.Parameters['Sin2Theta23'] = x
         return self.GetOscillations()
 
-    def diff_Sin2Theta23(self, experiment, x):  # Numerical derivation
+    def diff_Sin2Theta23(self, experiment, x): 
+        if x < 0:
+            x = 1 - 1e-12
+        elif x > 1:
+            x = 1 - 1e-12
         self.Osc.update_parameter("theta_23", asin(sqrt(x)))
-        self.Parameters['Sin2Theta23'] = x
-        return self.diff_GetOscillations("theta_23")
+        dtheta_dx = 1.0 / (2.0 * sqrt(x * (1 - x)))
+        return self.diff_GetOscillations("th23") * dtheta_dx
+
 
     def dCP(self, experiment, x):
+        if x < 0:
+            x = 1 - 1e-12
+        elif x > 2 * np.pi:
+            x = 2 * np.pi
         self.Osc.update_parameter("dcp", x)
-        self.Parameters['dCP'] = x
         return self.GetOscillations()
 
-    def diff_dCP(self, experiment, x):  # Numerical derivation
+    def diff_dCP(self, experiment, x): 
+        if x < 0:
+            x = 1 - 1e-12
+        elif x > 2 * np.pi:
+            x = 2 * np.pi
         self.Osc.update_parameter("dcp", x)
-        self.Parameters['dCP'] = x
         return self.diff_GetOscillations("dcp")
 
     def Dm221(self, experiment, x):
@@ -144,7 +177,7 @@ class Oscillator(Tune):
         self.Parameters['Dm221'] = x
         return self.GetOscillations()
 
-    def diff_Dm221(self, experiment, x):  # Numerical derivation
+    def diff_Dm221(self, experiment, x): 
         self.Osc.update_parameter("dm221", x)
         self.Parameters['Dm221'] = x
         return self.diff_GetOscillations("dm221")
@@ -154,7 +187,7 @@ class Oscillator(Tune):
         self.Parameters['Dm231'] = x
         return self.GetOscillations()
 
-    def diff_Dm231(self, experiment, x):  # Numerical derivation
+    def diff_Dm231(self, experiment, x): 
         self.Osc.update_parameter("dm231", x)
         self.Parameters['Dm231'] = x
         return self.diff_GetOscillations("dm231")
@@ -164,7 +197,7 @@ class Oscillator(Tune):
     #     self.Parameters['Sin2Theta23'] = x
     #     return self.GetOscillations()
 
-    # def diff_Sin2Theta23(self, experiment, x):  # Numerical derivation
+    # def diff_Sin2Theta23(self, experiment, x): 
     #     h0 = x * (1 + self.eps)
     #     h1 = x * (1 - self.eps)
     #     w0 = self.Sin2Theta23(experiment, h0)
@@ -178,7 +211,7 @@ class Oscillator(Tune):
     #     self.Parameters['dCP'] = x
     #     return self.GetOscillations()
 
-    # def diff_dCP(self, experiment, x):  # Numerical derivation
+    # def diff_dCP(self, experiment, x): 
     #     h0 = x * (1 + self.eps)
     #     h1 = x * (1 - self.eps)
     #     w0 = self.dCP(experiment, h0)
@@ -192,7 +225,7 @@ class Oscillator(Tune):
     #     self.Parameters['Dm221'] = x
     #     return self.GetOscillations()
 
-    # def diff_Dm221(self, experiment, x):  # Numerical derivation
+    # def diff_Dm221(self, experiment, x): 
     #     h0 = x * (1 + self.eps)
     #     h1 = x * (1 - self.eps)
     #     w0 = self.Dm221(experiment, h0)
@@ -206,7 +239,7 @@ class Oscillator(Tune):
     #     self.Parameters['Dm231'] = x
     #     return self.GetOscillations()
 
-    # def diff_Dm231(self, experiment, x):  # Numerical derivation
+    # def diff_Dm231(self, experiment, x): 
     #     h0 = x * (1 + self.eps)
     #     h1 = x * (1 - self.eps)
     #     w0 = self.Dm231(experiment, h0)
