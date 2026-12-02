@@ -77,10 +77,13 @@ class ParseXML:
         self.n_sphere_cut = None
 
     def set_spherical_grid(self, radius=1):
-        """Calls the n-dimensional sphere cut over the analysis grid of points.
+        """Calls the n-dimensional sphere cut over the analysis grid of points. 
+        It removes grid points that are in the corners assuming they are very unlikely to 
+        be the best fit point. It is advisable to use it only for sensitivity analyses 
+        where the best fit is more or less known.
 
         Args:
-            float (optional): relative radius of the elipse in each dimension
+            float (optional): relative radius of the elipse in each dimension. Default is 1.
 
         Returns:
             None
@@ -94,7 +97,7 @@ class ParseXML:
         print("****************************************************************")
 
     def do_point(self, point):
-        """Checks whether a point has to be analized or not.
+        """Checks whether a point has to be analized or not based on the spherical grid cut.
 
         Args:
             int: index of point in the analysis
@@ -109,7 +112,7 @@ class ParseXML:
     def get_analysis(self):
         """Sets all analysis variables, that is all the sources, targets, detectors and oscillation
         parameters of the given analysis. It also computes the number of nuisance and physics parameters,
-        in case it is useful at some point.
+        in case it is useful at some point later in the analysis.
         Further, if the option 'check' is `True`, it performs consistency checks to the analysis file.
 
         Args:
